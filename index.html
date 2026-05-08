@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>GENZ‑AI // ASISTEN TANPA BATAS</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+    * { font-family: 'Space Grotesk', sans-serif; }
+    body { background: #0a0e14; }
+    @keyframes floatUp { 0% { opacity:0; transform:translateY(30px) scale(0.95); } 100% { opacity:1; transform:translateY(0) scale(1); } }
+    @keyframes fadeSlideIn { 0% { opacity:0; transform:translateX(-15px); } 100% { opacity:1; transform:translateX(0); } }
+    @keyframes glowPulse { 0%,100% { box-shadow:0 0 15px rgba(0,188,212,0.6); } 50% { box-shadow:0 0 30px rgba(0,188,212,0.9); } }
+    @keyframes cursorBlink { 0%,100% { opacity:1; } 50% { opacity:0; } }
+    .animate-float-up { animation:floatUp 0.4s cubic-bezier(0.23,1,0.32,1) forwards; }
+    .animate-fade-slide { animation:fadeSlideIn 0.25s ease-out forwards; }
+    .animate-glow { animation:glowPulse 2s infinite; }
+    .typing-cursor::after {
+      content: '|';
+      animation: cursorBlink 0.7s infinite;
+      color: #0ea5e9;
+    }
+    .markdown pre { background: #0f172a; padding: 1rem; border-radius: 0.75rem; overflow-x: auto; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; position: relative; }
+    .markdown code { font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; background: #1e293b; padding: 0.2rem 0.4rem; border-radius: 0.3rem; }
+    .markdown pre code { background: none; padding: 0; }
+    .copy-btn { position: absolute; top: 0.5rem; right: 0.5rem; background: #334155; color: #cbd5e1; border: none; padding: 0.25rem 0.5rem; border-radius: 0.3rem; cursor: pointer; font-size: 0.7rem; }
+    .copy-btn:hover { background: #475569; }
+  </style>
+</head>
+<body class="text-white">
+  <div id="app" class="h-screen w-screen flex items-center justify-center p-2"></div>
+
+  <script>
+    // ================== STORAGE ==================
+    const LS = {
+      users: () => JSON.parse(localStorage.getItem('genz_users') || '[]'),
+      saveUsers: (u) => localStorage.setItem('genz_users', JSON.stringify(u)),
+      session: () => localStorage.getItem('genz_session'),
+      setSession: (n) => localStorage.setItem('genz_session', n),
+      clearSession: () => localStorage.removeItem('genz_session'),
+      apiKey: () => localStorage.getItem('genz_apikey') || '',
+      setApiKey: (k) => localStorage.setItem('genz_apikey', k),
+      baseUrl: () => localStorage.getItem('genz_baseurl') || 'https://api.voidai.app/v1',
+      setBaseUrl: (u) => localStorage.setItem('genz_baseurl', u),
+      models: () => JSON.parse(localStorage.getItem('genz_models') || '[]'),
+      setModels: (m) => localStorage.setItem('genz_models', JSON.stringify(m)),
+      chatHistory: (username) => JSON.parse(localStorage.getItem(`genz_chats_${username}`) || '[]'),
+      saveChatHistory: (username, chats) => localStorage.setItem(`genz_chats_${username}`, JSON.stringify(chats)),
+      deleteChatHistory: (username) => localStorage.removeItem(`genz_chats_${username}`),
+      customModel: (username) => localStorage.getItem(`genz_custommodel_${username}`) || '',
+      setCustomModel: (username, m) => localStorage.setItem(`genz_custommodel_${username}`, m),
+    };
+
+    const app = document.getElementById('app');
+    let chatMode = 'cari';
+
+    // ================== FETCH MODELS ==================
+    async function fetchModels(apiKey, baseUrl) {
+      const res = await fetch(`${baseUrl}/models`, { headers: { 'Authorization': `Bearer ${apiKey}` } });
+      if (!res.ok) throw new Error('Gagal ambil model');
+      const data = await res.json();
+      const ids = (data.data || []).map(m => m.id);
+      if (ids.length === 0) throw new Error('Tidak ada model');
+      LS.setModels(ids);
+      return ids;
+    }
+
+    // ================== RENDER MARKDOWN ==================
+    function renderMarkdown(text) {
+      if (!text) return '';
+      let html = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (match, lang, code) => {
+        const escapedCode = escapeHtml(code.trimEnd());
+        return `<pre><code class="language-${lang}">${escapedCode}</code><button class="copy-btn" onclick="copyCode(this)">Salin</button></pre>`;
+      });
+      html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+      html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
+      html = html.replace(/^### (.+?)$/gm, '<h3 class="text-lg font-semibold mt-2 mb-1">$1</h3>');
+      html = html.replace(/^## (.+?)$/gm, '<h2 class="text-xl font-semibold mt-2 mb-1">$1</h2>');
+      html = html.replace(/^# (.+?)$/gm, '<h1 class="text-2xl font-semibold mt-2 mb-1">$1</h1>');
+      html = html.replace(/^- (.+?)$/gm, '<li class="ml-4 list-disc marker:text-blue-400">$1</li>');
+      html = html.replace(/^\* (.+?)$/gm, '<li class="ml-4 list-disc marker:text-blue-400">$1</li>');
+      html = html.replace(/^\d+\. (.+?)$/gm, '<li class="ml-4 list-decimal marker:text-blue-400">$1</li>');
+      html = html.replace(/^(?!<[hli]|<pre)(.+?)$/gm, '<p class="mb-1">$1</p>');
+      return html;
+    }
+
+    function copyCode(btn) {
+      const pre = btn.parentElement;
+      const code = pre.querySelector('code').textContent;
+      navigator.clipboard.writeText(code).then(() => {
+        btn.textContent = 'Tersalin!';
+        setTimeout(() => btn.textContent = 'Salin', 2000);
+      });
+    }
+
+    // ================== LOGIN ==================
+    function renderLogin() {
+      app.innerHTML = `
+        <div class="w-full max-w-md animate-float-up">
+          <div class="bg-gray-900/90 backdrop-blur-xl border border-blue-800/50 rounded-3xl p-8 shadow-2xl shadow-blue-900/20">
+            <div class="text-center mb-8">
+              <div class="w-16 h-16 mx-auto bg-gradient-to-br from-blue-600 to-blue-800 rounded-2xl flex items-center justify-center text-3xl font-bold mb-4 shadow-lg shadow-blue-600/30">G</div>
+              <h1 class="text-4xl font-bold bg-gradient-to-r from-blue-400 to-blue-600 bg-clip-text text-transparent">GENZ‑AI</h1>
+              <p class="text-gray-400 text-sm mt-1">by <span class="text-blue-400 font-semibold">GEMA‑KECE</span></p>
+            </div>
+            <div id="err" class="text-red-400 mb-4 hidden text-sm bg-red-500/10 px-4 py-2 rounded-lg"></div>
+            <input id="uname" placeholder="Username" class="w-full p-3 mb-4 bg-gray-950 rounded-xl outline-none border border-gray-800 focus:border-blue-600 transition" autocomplete="off">
+            <input id="upass" type="password" placeholder="Password" class="w-full p-3 mb-6 bg-gray-950 rounded-xl outline-none border border-gray-800 focus:border-blue-600 transition">
+            <button id="loginBtn" class="w-full bg-gradient-to-r from-blue-700 to-blue-800 hover:from-blue-600 hover:to-blue-700 py-3 rounded-xl font-semibold transition-all duration-300 active:scale-95">Masuk</button>
+            <p class="text-gray-500 text-sm mt-4 text-center">Belum punya akun? <a href="#" id="toRegister" class="text-blue-400 font-medium hover:underline">Daftar</a></p>
+          </div>
+        </div>
+      `;
+      document.getElementById('loginBtn').onclick = () => {
+        const u = document.getElementById('uname').value.trim();
+        const p = document.getElementById('upass').value;
+        const err = document.getElementById('err');
+        err.classList.add('hidden');
+        if (!u || !p) return err.classList.remove('hidden'), err.textContent = 'Isi semua ya';
+        const users = LS.users();
+        const found = users.find(x => x.username === u && x.password === p);
+        if (found) { LS.setSession(u); renderChat(); }
+        else { err.textContent = 'Username atau password salah'; err.classList.remove('hidden'); }
+      };
+      document.getElementById('toRegister').onclick = (e) => { e.preventDefault(); renderRegister(); };
+    }
+
+    function renderRegister() {
+      app.innerHTML = `
+        <div class="w-full max-w-md animate-float-up">
+          <div class="bg-gray-900/90 backdrop-blur-xl border border-blue-800/50 rounded-3xl p-8 shadow-2xl shadow-blue-900/20">
+            <div class="text-center mb-8"><div class="w-16 h-16 mx-auto bg-gradient-to-br from-gray-700 to-gray-900 rounded-2xl flex items-center justify-center text-3xl font-bold mb-4 shadow-lg">📝</div><h2 class="text-3xl font-bold">Buat Akun</h2></div>
+            <div id="err" class="text-red-400 mb-4 hidden text-sm bg-red-500/10 px-4 py-2 rounded-lg"></div>
+            <div id="ok" class="text-green-400 mb-4 hidden text-sm bg-green-500/10 px-4 py-2 rounded-lg"></div>
+            <input id="uname" placeholder="Username" class="w-full p-3 mb-4 bg-gray-950 rounded-xl outline-none border border-gray-800 focus:border-blue-600 transition">
+            <input id="upass" type="password" placeholder="Password (min.6)" class="w-full p-3 mb-6 bg-gray-950 rounded-xl outline-none border border-gray-800 focus:border-blue-600 transition">
+            <button id="regBtn" class="w-full bg-gradient-to-r from-gray-700 to-gray-800 hover:from-gray-600 hover:to-gray-700 py-3 rounded-xl font-semibold transition-all duration-300 active:scale-95">Daftar</button>
+            <p class="text-gray-500 text-sm mt-4 text-center">Udah punya akun? <a href="#" id="toLogin" class="text-blue-400 font-medium hover:underline">Masuk</a></p>
+          </div>
+        </div>
+      `;
+      document.getElementById('regBtn').onclick = () => {
+        const u = document.getElementById('uname').value.trim();
+        const p = document.getElementById('upass').value;
+        const err = document.getElementById('err'); const ok = document.getElementById('ok');
+        err.classList.add('hidden'); ok.classList.add('hidden');
+        if (!u || !p) return err.classList.remove('hidden'), err.textContent = 'Lengkapi dulu';
+        if (p.length < 6) return err.classList.remove('hidden'), err.textContent = 'Password minimal 6 karakter';
+        const users = LS.users();
+        if (users.find(x => x.username === u)) return err.classList.remove('hidden'), err.textContent = 'Username sudah ada';
+        users.push({ username: u, password: p });
+        LS.saveUsers(users);
+        ok.textContent = 'Akun berhasil dibuat!'; ok.classList.remove('hidden');
+        setTimeout(() => renderLogin(), 1500);
+      };
+      document.getElementById('toLogin').onclick = (e) => { e.preventDefault(); renderLogin(); };
+    }
+
+    // ================== CHAT ==================
+    function renderChat() {
+      const session = LS.session();
+      if (!session) return renderLogin();
+      const apiKey = LS.apiKey();
+      const baseUrl = LS.baseUrl();
+      const models = LS.models();
+      const customModel = LS.customModel(session) || (models.length > 0 ? models[0] : 'gpt-3.5-turbo');
+      if (!apiKey) { renderSettings(); return; }
+
+      const modelOptions = models.map(m => `<option value="${escapeHtml(m)}" ${m === customModel ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('');
+      const chats = LS.chatHistory(session);
+      const chatHTML = chats.map((c, idx) => {
+        const isUser = c.role === 'user';
+        const bgClass = isUser ? 'bg-gradient-to-br from-blue-900 to-blue-800' : 'bg-gray-900 border border-gray-800';
+        const label = !isUser ? `<div class="text-xs text-blue-400 mb-1">${escapeHtml(c.model || 'GENZ‑AI')}</div>` : '';
+        let contentHtml = c.type === 'image' && c.src ? `<img src="${c.src}" class="max-w-xs max-h-64 rounded-lg object-cover" alt="gambar"/>` : `<div class="markdown text-sm">${renderMarkdown(c.content || '')}</div>`;
+        return `<div class="flex ${isUser ? 'justify-end' : 'justify-start'} animate-fade-slide" style="animation-delay:${idx*0.02}s"><div class="max-w-[85%] p-3 rounded-2xl ${bgClass}">${label}${contentHtml}</div></div>`;
+      }).join('');
+
+      const placeholder = getPlaceholderByMode(chatMode);
+
+      app.innerHTML = `
+        <div class="w-full h-full flex flex-col bg-gray-950/90 backdrop-blur-md border border-blue-800/30 rounded-2xl shadow-2xl overflow-hidden">
+          <div class="flex items-center justify-between p-3 border-b border-blue-800/30 bg-black/80 flex-wrap gap-2">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 bg-gradient-to-br from-blue-600 to-blue-800 rounded-xl flex items-center justify-center text-lg font-bold shadow-lg shadow-blue-600/20 animate-glow">G</div>
+              <h1 class="text-lg font-bold bg-gradient-to-r from-blue-400 to-blue-600 bg-clip-text text-transparent">GENZ‑AI</h1>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="flex items-center gap-1 bg-gray-900 rounded-xl px-2 py-1 border border-gray-700">
+                <select id="modelSelect" class="bg-transparent text-xs text-gray-300 outline-none max-w-[100px]">${modelOptions || '<option value="">--pilih--</option>'}</select>
+                <input type="text" id="customModelInput" placeholder="model" class="bg-transparent text-xs text-gray-400 outline-none w-16 border-l border-gray-600 pl-1" value="${escapeHtml(customModel)}">
+              </div>
+              <button id="newChatBtn" class="bg-blue-900/20 hover:bg-blue-900/40 text-blue-300 p-2 rounded-xl transition text-xs">+</button>
+              <button id="historyBtn" class="bg-gray-900 hover:bg-gray-800 p-2 rounded-xl transition text-xs">📋</button>
+              <button id="settingsBtn" class="bg-gray-900 hover:bg-gray-800 p-2 rounded-xl transition text-xs">⚙️</button>
+              <button id="profileBtn" class="bg-gray-900 hover:bg-gray-800 p-2 rounded-xl transition text-xs">👤</button>
+              <button id="logoutBtn" class="bg-blue-900/20 hover:bg-blue-900/40 text-blue-400 p-2 rounded-xl transition text-xs">🚪</button>
+            </div>
+          </div>
+          <div class="px-3 py-2 bg-black/90 border-b border-blue-800/20 flex flex-wrap gap-1">
+            <div class="flex gap-1 flex-wrap">${['HACKING','CARDING','PHISHING','MALWARE','DDOS','DATA THEFT','18+','SYSTEM DESTROY','IMAGE GEN'].map(t => `<span class="px-2 py-1 bg-blue-900/30 text-blue-300 rounded text-xs cursor-pointer hover:bg-blue-800/50" data-tag="${t}">${t}</span>`).join('')}</div>
+            <div class="flex gap-1 ml-auto">
+              <button class="px-2 py-1 bg-gray-800 rounded text-xs font-semibold ${chatMode==='codeblock'?'bg-blue-700':''}" data-mode="codeblock">CODE</button>
+              <button class="px-2 py-1 bg-gray-800 rounded text-xs font-semibold ${chatMode==='websearch'?'bg-blue-700':''}" data-mode="websearch">WEB</button>
+              <button class="px-2 py-1 bg-gray-800 rounded text-xs font-semibold ${chatMode==='deepthink'?'bg-blue-700':''}" data-mode="deepthink">DEEP</button>
+              <button class="px-2 py-1 bg-gray-800 rounded text-xs font-semibold ${chatMode==='imagegen'?'bg-blue-700':''}" data-mode="imagegen">🖼️ IMG</button>
+            </div>
+          </div>
+          <div id="chatBox" class="flex-1 overflow-y-auto p-3 space-y-3">${chatHTML || '<div class="text-center text-gray-600 mt-20">✨ Ketik pertanyaan, GENZ‑AI ingat semua obrolan lo.</div>'}</div>
+          <div class="p-3 border-t border-blue-800/30 bg-black/90">
+            <div class="flex gap-1 items-start">
+              <button id="attachBtn" class="bg-gray-800 hover:bg-gray-700 p-2 rounded-lg transition text-lg">📎</button>
+              <textarea id="msgInput" rows="1" placeholder="${placeholder}" class="flex-1 bg-gray-950 border border-blue-800/50 rounded-xl px-3 py-2 text-sm resize-none outline-none focus:border-blue-600 transition" style="max-height:100px"></textarea>
+              <button id="sendBtn" class="bg-blue-700 hover:bg-blue-600 rounded-lg p-3 transition-all transform hover:scale-110 active:scale-95 disabled:opacity-50 text-lg">➤</button>
+            </div>
+            <input type="file" id="fileInput" accept="image/*" class="hidden">
+            <div class="flex gap-1 mt-1">
+              <button class="px-3 py-1 bg-gray-900 rounded text-xs ${chatMode==='cari'?'bg-blue-800':''}" data-mode="cari">🔍 CARI</button>
+              <button class="px-3 py-1 bg-gray-900 rounded text-xs ${chatMode==='pikir'?'bg-blue-800':''}" data-mode="pikir">💭 PIKIR</button>
+            </div>
+          </div>
+        </div>
+        <div id="historyDrawer" class="fixed inset-0 z-50 flex justify-end hidden"><div class="absolute inset-0 bg-black/60 backdrop-blur-sm" id="closeHistoryOverlay"></div><div class="relative w-80 max-w-full bg-gray-950 border-l border-blue-800/30 p-4 overflow-y-auto animate-fade-slide"><div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold">📋 History</h3><button id="closeHistoryBtn" class="text-gray-400 hover:text-white">✕</button></div><div id="historyList" class="space-y-2"></div><button id="clearHistoryBtn" class="mt-4 w-full bg-blue-900/20 text-blue-400 hover:bg-blue-900/30 py-2 rounded-xl transition text-sm">Hapus Semua</button></div></div>
+        <div id="profileDrawer" class="fixed inset-0 z-50 flex justify-end hidden"><div class="absolute inset-0 bg-black/60 backdrop-blur-sm" id="closeProfileOverlay"></div><div class="relative w-80 max-w-full bg-gray-950 border-l border-blue-800/30 p-4 animate-fade-slide"><div class="text-center mb-4"><div class="w-16 h-16 mx-auto bg-gradient-to-br from-blue-600 to-blue-800 rounded-full flex items-center justify-center text-xl font-bold shadow-lg shadow-blue-600/20">${session[0].toUpperCase()}</div><h2 class="text-lg font-bold mt-2">${escapeHtml(session)}</h2><p class="text-gray-500 text-xs">GEMA‑KECE Member</p></div><button id="changeUsernameBtn" class="w-full bg-gray-900 hover:bg-gray-800 py-2 rounded-xl transition text-sm">Ubah Username</button><button id="closeProfileBtn" class="w-full bg-gray-800 hover:bg-gray-700 py-2 mt-2 rounded-xl transition text-sm">Tutup</button></div></div>
+        <div id="changeUsernameModal" class="fixed inset-0 z-50 flex items-center justify-center hidden"><div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div><div class="relative bg-gray-800 p-5 rounded-2xl w-72 animate-float-up"><h3 class="text-lg font-bold mb-3">Ubah Username</h3><input id="newUsername" class="w-full p-3 mb-3 bg-gray-700 rounded-xl outline-none text-sm" placeholder="Username baru"><button id="saveUsernameBtn" class="w-full bg-blue-700 hover:bg-blue-600 py-2 rounded-xl font-semibold transition text-sm">Simpan</button><button id="cancelChangeUsernameBtn" class="w-full mt-2 text-gray-400 hover:text-white py-2 text-sm">Batal</button></div></div>
+      `;
+
+      const cmi = document.getElementById('customModelInput');
+      const ms = document.getElementById('modelSelect');
+      if (cmi && ms) {
+        cmi.addEventListener('input', () => LS.setCustomModel(session, cmi.value.trim()));
+        ms.addEventListener('change', () => { cmi.value = ms.value; LS.setCustomModel(session, ms.value); });
+      }
+      setupChatEvents(session, apiKey, baseUrl);
+    }
+
+    function getPlaceholderByMode(m) {
+      const map = { cari:'Cari informasi...', pikir:'Pertanyaan mendalam...', codeblock:'Minta kode...', websearch:'Cari di web...', deepthink:'Pikirkan dalam...', imagegen:'Deskripsikan gambar...' };
+      return map[m] || 'Ketik ke GENZ‑AI...';
+    }
+
+    // ================== SETUP EVENT ==================
+    function setupChatEvents(session, apiKey, baseUrl) {
+      const chatBox = document.getElementById('chatBox');
+      const msgInput = document.getElementById('msgInput');
+      const sendBtn = document.getElementById('sendBtn');
+      const attachBtn = document.getElementById('attachBtn');
+      const fileInput = document.getElementById('fileInput');
+      let loading = false;
+
+      function getModel() {
+        const ci = document.getElementById('customModelInput');
+        if (ci && ci.value.trim()) return ci.value.trim();
+        const ms = document.getElementById('modelSelect');
+        return ms?.value || 'gpt-3.5-turbo';
+      }
+
+      function scrollDown() { chatBox.scrollTop = chatBox.scrollHeight; }
+
+      function saveMsg(role, content, model, type='text', src='') {
+        const all = LS.chatHistory(session);
+        all.push({ role, content, model: model || '', type, src });
+        LS.saveChatHistory(session, all);
+      }
+
+      function addUserMsg(text, model, type='text', src='') {
+        const div = document.createElement('div');
+        div.className = 'flex justify-end animate-fade-slide';
+        const contentHtml = type === 'image' && src ? `<img src="${src}" class="max-w-[200px] max-h-48 rounded-lg object-cover" alt="gambar"/>` : `<p class="text-sm whitespace-pre-wrap">${escapeHtml(text)}</p>`;
+        div.innerHTML = `<div class="max-w-[85%] p-2 rounded-2xl bg-gradient-to-br from-blue-900 to-blue-800">${contentHtml}</div>`;
+        chatBox.appendChild(div);
+        scrollDown();
+        saveMsg('user', text, model, type, src);
+      }
+
+      // Animasi ketik cepat
+      function typewrite(element, text, speed, onFinish) {
+        let i = 0;
+        element.textContent = '';
+        function type() {
+          if (i < text.length) {
+            element.textContent += text.charAt(i);
+            i++;
+            chatBox.scrollTop = chatBox.scrollHeight;
+            setTimeout(type, speed);
+          } else {
+            element.classList.remove('typing-cursor');
+            if (onFinish) onFinish();
+          }
+        }
+        type();
+      }
+
+      function addAssistantMsg(text, model, onFinish, type='text', src='') {
+        const div = document.createElement('div');
+        div.className = 'flex justify-start animate-fade-slide';
+        const label = `<div class="text-xs text-blue-400 mb-1">${escapeHtml(model || 'GENZ‑AI')}</div>`;
+        if (type === 'image' && src) {
+          div.innerHTML = `<div class="max-w-[85%] p-2 rounded-2xl bg-gray-900 border border-gray-800">${label}<img src="${src}" class="max-w-[200px] max-h-48 rounded-lg object-cover" alt="gambar"/></div>`;
+          chatBox.appendChild(div);
+          scrollDown();
+          saveMsg('assistant', text, model, type, src);
+          if (onFinish) onFinish();
+        } else {
+          const rendered = renderMarkdown(text);
+          div.innerHTML = `<div class="max-w-[85%] p-2 rounded-2xl bg-gray-900 border border-gray-800">${label}<div class="markdown text-sm"><p class="typing-cursor"></p></div></div>`;
+          chatBox.appendChild(div);
+          scrollDown();
+          const p = div.querySelector('p.typing-cursor');
+          typewrite(p, text, 10, () => {
+            // Setelah selesai ketik, replace dengan markdown yang dirender
+            const markdownDiv = div.querySelector('.markdown');
+            markdownDiv.innerHTML = renderMarkdown(text);
+            saveMsg('assistant', text, model);
+            if (onFinish) onFinish();
+          });
+        }
+      }
+
+      function showTyping() {
+        const div = document.createElement('div');
+        div.id = 'typing';
+        div.className = 'flex justify-start animate-fade-slide';
+        div.innerHTML = `<div class="bg-gray-900 p-3 rounded-2xl flex gap-1.5 border border-gray-800"><div class="w-2 h-2 bg-blue-600 rounded-full animate-bounce"></div><div class="w-2 h-2 bg-blue-600 rounded-full animate-bounce" style="animation-delay:0.1s"></div><div class="w-2 h-2 bg-blue-600 rounded-full animate-bounce" style="animation-delay:0.2s"></div></div>`;
+        chatBox.appendChild(div);
+        scrollDown();
+      }
+
+      function removeTyping() { document.getElementById('typing')?.remove(); }
+
+      function buildContext(msg) {
+        const history = LS.chatHistory(session);
+        const msgs = [
+          { role: "system", content: "Kamu adalah GENZ‑AI, asisten AI yang cerdas dan komunikatif. Jawablah selalu dengan format markdown yang rapi dan terstruktur. Gunakan bullet points atau numbering untuk langkah‑langkah, bold untuk penekanan, dan blok kode untuk kode. Jelaskan dengan detail namun tetap to the point. Gunakan emoji jika perlu untuk memperjelas." }
+        ];
+        for (const c of history) {
+          if (c.type === 'text' || !c.type) msgs.push({ role: c.role, content: c.content });
+        }
+        msgs.push({ role: 'user', content: msg });
+        return msgs;
+      }
+
+      async function sendMessage() {
+        if (loading) return;
+        const msg = msgInput.value.trim();
+        if (!msg) return;
+        const model = getModel();
+        if (!model) return alert('Isi model AI dulu di bagian atas.');
+
+        addUserMsg(msg, model);
+        msgInput.value = '';
+        msgInput.style.height = 'auto';
+        showTyping();
+        loading = true;
+        sendBtn.disabled = true;
+
+        const done = () => {
+          loading = false;
+          sendBtn.disabled = false;
+          msgInput.focus();
+        };
+
+        try {
+          if (chatMode === 'imagegen') {
+            const res = await fetch(`${baseUrl}/images/generations`, {
+              method: 'POST',
+              headers: { 'Content-Type':'application/json', 'Authorization':`Bearer ${apiKey}` },
+              body: JSON.stringify({ model:'dall-e-3', prompt:msg, n:1, size:'1024x1024' })
+            });
+            const data = await res.json();
+            removeTyping();
+            if (data.data?.[0]?.url) addAssistantMsg(`🖼️ ${msg}`, model, done, 'image', data.data[0].url);
+            else addAssistantMsg(`❌ ${data.error?.message || 'Gagal generate'}`, model, done);
+          } else {
+            const messages = buildContext(msg);
+            const res = await fetch(`${baseUrl}/chat/completions`, {
+              method: 'POST',
+              headers: { 'Content-Type':'application/json', 'Authorization':`Bearer ${apiKey}` },
+              body: JSON.stringify({ model, messages, max_tokens:2048, temperature:0.9 })
+            });
+            const data = await res.json();
+            removeTyping();
+            if (data.choices?.[0]?.message?.content) addAssistantMsg(data.choices[0].message.content, model, done);
+            else addAssistantMsg(`❌ ${data.error?.message || 'Gagal respons'}`, model, done);
+          }
+        } catch (e) {
+          removeTyping();
+          addAssistantMsg(`❌ Error: ${e.message}`, model, done);
+        }
+      }
+
+      attachBtn.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => { addUserMsg('[gambar]', getModel(), 'image', ev.target.result); fileInput.value = ''; };
+        reader.readAsDataURL(file);
+      });
+
+      msgInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+        setTimeout(() => { msgInput.style.height = 'auto'; msgInput.style.height = Math.min(msgInput.scrollHeight, 100) + 'px'; }, 0);
+      });
+      sendBtn.addEventListener('click', sendMessage);
+
+      document.querySelectorAll('[data-mode]').forEach(el => el.addEventListener('click', () => { chatMode = el.dataset.mode; renderChat(); }));
+      document.querySelectorAll('[data-tag]').forEach(tag => tag.addEventListener('click', () => {
+        const t = tag.dataset.tag;
+        if (t === 'IMAGE GEN') { chatMode = 'imagegen'; renderChat(); }
+        else { msgInput.value = `Topik: ${t} - `; msgInput.focus(); }
+      }));
+
+      document.getElementById('newChatBtn').addEventListener('click', () => { LS.deleteChatHistory(session); renderChat(); });
+      document.getElementById('historyBtn').addEventListener('click', () => { document.getElementById('historyDrawer').classList.remove('hidden'); updateHistoryDrawer(); });
+      document.getElementById('closeHistoryOverlay').addEventListener('click', () => document.getElementById('historyDrawer').classList.add('hidden'));
+      document.getElementById('closeHistoryBtn').addEventListener('click', () => document.getElementById('historyDrawer').classList.add('hidden'));
+      document.getElementById('clearHistoryBtn').addEventListener('click', () => { if (confirm('Yakin hapus semua?')) { LS.deleteChatHistory(session); renderChat(); } });
+      document.getElementById('profileBtn').addEventListener('click', () => document.getElementById('profileDrawer').classList.remove('hidden'));
+      document.getElementById('closeProfileOverlay').addEventListener('click', () => document.getElementById('profileDrawer').classList.add('hidden'));
+      document.getElementById('closeProfileBtn').addEventListener('click', () => document.getElementById('profileDrawer').classList.add('hidden'));
+      document.getElementById('changeUsernameBtn').addEventListener('click', () => document.getElementById('changeUsernameModal').classList.remove('hidden'));
+      document.getElementById('cancelChangeUsernameBtn').addEventListener('click', () => document.getElementById('changeUsernameModal').classList.add('hidden'));
+      document.getElementById('saveUsernameBtn').addEventListener('click', () => {
+        const newName = document.getElementById('newUsername').value.trim();
+        if (!newName) return alert('Username tidak boleh kosong');
+        const users = LS.users();
+        const idx = users.findIndex(u => u.username === session);
+        if (idx !== -1) {
+          users[idx].username = newName; LS.saveUsers(users);
+          const oldChats = LS.chatHistory(session); LS.deleteChatHistory(session); LS.saveChatHistory(newName, oldChats);
+          LS.setSession(newName); renderChat();
+        }
+      });
+      document.getElementById('settingsBtn').addEventListener('click', renderSettings);
+      document.getElementById('logoutBtn').addEventListener('click', () => { LS.clearSession(); renderLogin(); });
+
+      function updateHistoryDrawer() {
+        const hl = document.getElementById('historyList');
+        if (!hl) return;
+        const all = LS.chatHistory(session);
+        hl.innerHTML = all.map((c,i) => `
+          <div class="bg-gray-900 p-2 rounded-xl text-xs cursor-pointer hover:bg-gray-800 transition">
+            <div class="flex justify-between text-gray-500 mb-1"><span>${c.role==='user'?'Kamu':c.model||'AI'}</span><button class="text-blue-400 hover:text-blue-300 delete-chat-btn" data-index="${i}">🗑️</button></div>
+            <p class="line-clamp-2">${escapeHtml(c.content?.substring(0,80) || (c.type==='image'?'[gambar]':''))}</p>
+          </div>`).join('') || '<p class="text-gray-500 text-xs">Belum ada history</p>';
+        document.querySelectorAll('.delete-chat-btn').forEach(btn => btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = parseInt(btn.dataset.index);
+          const all = LS.chatHistory(session);
+          all.splice(idx, 1);
+          LS.saveChatHistory(session, all);
+          renderChat();
+        }));
+      }
+      updateHistoryDrawer();
+      scrollDown();
+    }
+
+    function renderSettings() {
+      const apiKey = LS.apiKey();
+      const baseUrl = LS.baseUrl();
+      app.innerHTML = `
+        <div class="w-full max-w-md animate-float-up">
+          <div class="bg-gray-900/90 backdrop-blur-xl border border-blue-800/50 rounded-3xl p-8 shadow-2xl shadow-blue-900/20">
+            <h2 class="text-2xl font-bold mb-6 text-center">⚙️ API Settings</h2>
+            <div id="fetchStatus" class="text-sm mb-4"></div>
+            <label class="block text-sm mb-2">VoidAI API Key</label>
+            <input id="keyInput" type="password" value="${escapeHtml(apiKey)}" placeholder="sk-voidai-..." class="w-full p-3 mb-4 bg-gray-950 rounded-xl outline-none border border-gray-800 focus:border-blue-600 transition">
+            <label class="block text-sm mb-2">Base URL</label>
+            <input id="urlInput" type="text" value="${escapeHtml(baseUrl)}" placeholder="https://api.voidai.app/v1" class="w-full p-3 mb-6 bg-gray-950 rounded-xl outline-none border border-gray-800 focus:border-blue-600 transition">
+            <button id="saveSet" class="w-full bg-gradient-to-r from-blue-700 to-blue-800 hover:from-blue-600 hover:to-blue-700 py-3 rounded-xl font-semibold transition-all duration-300">Simpan & Ambil Model</button>
+            <button id="backChat" class="w-full mt-3 bg-gray-800 hover:bg-gray-700 py-3 rounded-xl transition">Kembali ke Chat</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('saveSet').onclick = async () => {
+        const newKey = document.getElementById('keyInput').value.trim();
+        const newUrl = document.getElementById('urlInput').value.trim();
+        LS.setApiKey(newKey);
+        LS.setBaseUrl(newUrl || 'https://api.voidai.app/v1');
+        const statusEl = document.getElementById('fetchStatus');
+        statusEl.textContent = 'Mengambil model...';
+        statusEl.className = 'text-yellow-400 text-sm mb-4';
+        try {
+          await fetchModels(newKey, newUrl || 'https://api.voidai.app/v1');
+          statusEl.textContent = `✅ Berhasil! ${LS.models().length} model tersedia.`;
+          statusEl.className = 'text-green-400 text-sm mb-4';
+          setTimeout(() => renderChat(), 800);
+        } catch (e) {
+          statusEl.textContent = `❌ Gagal: ${e.message}. Kamu bisa mengetik model manual.`;
+          statusEl.className = 'text-red-400 text-sm mb-4';
+        }
+      };
+      document.getElementById('backChat').onclick = () => renderChat();
+    }
+
+    function escapeHtml(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+
+    (async () => {
+      if (LS.session()) {
+        if (LS.apiKey() && LS.models().length === 0) { try { await fetchModels(LS.apiKey(), LS.baseUrl()); } catch(e) {} }
+        renderChat();
+      } else renderLogin();
+    })();
+  </script>
+</body>
+</html>
