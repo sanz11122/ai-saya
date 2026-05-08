@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>GENZ‑AI // ASISTEN TANPA BATAS</title>
+  <title>GENZ‑AI</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
@@ -50,6 +50,8 @@
       deleteChatHistory: (username) => localStorage.removeItem(`genz_chats_${username}`),
       customModel: (username) => localStorage.getItem(`genz_custommodel_${username}`) || '',
       setCustomModel: (username, m) => localStorage.setItem(`genz_custommodel_${username}`, m),
+      profilePhoto: (username) => localStorage.getItem(`genz_photo_${username}`) || '',
+      setProfilePhoto: (username, photo) => localStorage.setItem(`genz_photo_${username}`, photo),
     };
 
     const app = document.getElementById('app');
@@ -179,12 +181,13 @@
       }).join('');
 
       const placeholder = getPlaceholderByMode(chatMode);
+      const profilePhoto = LS.profilePhoto(session);
 
       app.innerHTML = `
         <div class="w-full h-full flex flex-col bg-gray-950/90 backdrop-blur-md border border-blue-800/30 rounded-2xl shadow-2xl overflow-hidden">
           <div class="flex items-center justify-between p-3 border-b border-blue-800/30 bg-black/80 flex-wrap gap-2">
             <div class="flex items-center gap-2">
-              <div class="w-8 h-8 bg-gradient-to-br from-blue-600 to-blue-800 rounded-xl flex items-center justify-center text-lg font-bold shadow-lg shadow-blue-600/20 animate-glow">G</div>
+              <div class="w-8 h-8 ${profilePhoto ? 'bg-cover bg-center' : 'bg-gradient-to-br from-blue-600 to-blue-800'} rounded-xl flex items-center justify-center text-lg font-bold shadow-lg shadow-blue-600/20 animate-glow" style="${profilePhoto ? `background-image: url(${profilePhoto})` : ''}">${profilePhoto ? '' : 'G'}</div>
               <h1 class="text-lg font-bold bg-gradient-to-r from-blue-400 to-blue-600 bg-clip-text text-transparent">GENZ‑AI</h1>
             </div>
             <div class="flex items-center gap-2">
@@ -223,7 +226,17 @@
           </div>
         </div>
         <div id="historyDrawer" class="fixed inset-0 z-50 flex justify-end hidden"><div class="absolute inset-0 bg-black/60 backdrop-blur-sm" id="closeHistoryOverlay"></div><div class="relative w-80 max-w-full bg-gray-950 border-l border-blue-800/30 p-4 overflow-y-auto animate-fade-slide"><div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold">📋 History</h3><button id="closeHistoryBtn" class="text-gray-400 hover:text-white">✕</button></div><div id="historyList" class="space-y-2"></div><button id="clearHistoryBtn" class="mt-4 w-full bg-blue-900/20 text-blue-400 hover:bg-blue-900/30 py-2 rounded-xl transition text-sm">Hapus Semua</button></div></div>
-        <div id="profileDrawer" class="fixed inset-0 z-50 flex justify-end hidden"><div class="absolute inset-0 bg-black/60 backdrop-blur-sm" id="closeProfileOverlay"></div><div class="relative w-80 max-w-full bg-gray-950 border-l border-blue-800/30 p-4 animate-fade-slide"><div class="text-center mb-4"><div class="w-16 h-16 mx-auto bg-gradient-to-br from-blue-600 to-blue-800 rounded-full flex items-center justify-center text-xl font-bold shadow-lg shadow-blue-600/20">${session[0].toUpperCase()}</div><h2 class="text-lg font-bold mt-2">${escapeHtml(session)}</h2><p class="text-gray-500 text-xs">GEMA‑KECE Member</p></div><button id="changeUsernameBtn" class="w-full bg-gray-900 hover:bg-gray-800 py-2 rounded-xl transition text-sm">Ubah Username</button><button id="closeProfileBtn" class="w-full bg-gray-800 hover:bg-gray-700 py-2 mt-2 rounded-xl transition text-sm">Tutup</button></div></div>
+        <div id="profileDrawer" class="fixed inset-0 z-50 flex justify-end hidden"><div class="absolute inset-0 bg-black/60 backdrop-blur-sm" id="closeProfileOverlay"></div><div class="relative w-80 max-w-full bg-gray-950 border-l border-blue-800/30 p-4 animate-fade-slide"><div class="text-center mb-4">
+          <div class="relative mx-auto w-20 h-20">
+            <div class="w-20 h-20 rounded-full overflow-hidden ${profilePhoto ? 'bg-cover bg-center' : 'bg-gradient-to-br from-blue-600 to-blue-800'} flex items-center justify-center text-2xl font-bold shadow-lg shadow-blue-600/20" style="${profilePhoto ? `background-image: url(${profilePhoto})` : ''}">${profilePhoto ? '' : session[0].toUpperCase()}</div>
+            <button id="editPhotoBtn" class="absolute bottom-0 right-0 bg-blue-600 rounded-full w-7 h-7 flex items-center justify-center text-xs shadow-lg">📷</button>
+            <input type="file" id="photoInput" accept="image/*" class="hidden">
+          </div>
+          <h2 class="text-lg font-bold mt-3">${escapeHtml(session)}</h2>
+          <p class="text-gray-500 text-xs">GEMA‑KECE Member</p></div>
+          <button id="changeUsernameBtn" class="w-full bg-gray-900 hover:bg-gray-800 py-2 rounded-xl transition text-sm">Ubah Username</button>
+          <button id="closeProfileBtn" class="w-full bg-gray-800 hover:bg-gray-700 py-2 mt-2 rounded-xl transition text-sm">Tutup</button>
+        </div></div>
         <div id="changeUsernameModal" class="fixed inset-0 z-50 flex items-center justify-center hidden"><div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div><div class="relative bg-gray-800 p-5 rounded-2xl w-72 animate-float-up"><h3 class="text-lg font-bold mb-3">Ubah Username</h3><input id="newUsername" class="w-full p-3 mb-3 bg-gray-700 rounded-xl outline-none text-sm" placeholder="Username baru"><button id="saveUsernameBtn" class="w-full bg-blue-700 hover:bg-blue-600 py-2 rounded-xl font-semibold transition text-sm">Simpan</button><button id="cancelChangeUsernameBtn" class="w-full mt-2 text-gray-400 hover:text-white py-2 text-sm">Batal</button></div></div>
       `;
 
@@ -275,7 +288,6 @@
         saveMsg('user', text, model, type, src);
       }
 
-      // Animasi ketik cepat
       function typewrite(element, text, speed, onFinish) {
         let i = 0;
         element.textContent = '';
@@ -310,7 +322,6 @@
           scrollDown();
           const p = div.querySelector('p.typing-cursor');
           typewrite(p, text, 10, () => {
-            // Setelah selesai ketik, replace dengan markdown yang dirender
             const markdownDiv = div.querySelector('.markdown');
             markdownDiv.innerHTML = renderMarkdown(text);
             saveMsg('assistant', text, model);
@@ -418,11 +429,37 @@
       document.getElementById('closeHistoryOverlay').addEventListener('click', () => document.getElementById('historyDrawer').classList.add('hidden'));
       document.getElementById('closeHistoryBtn').addEventListener('click', () => document.getElementById('historyDrawer').classList.add('hidden'));
       document.getElementById('clearHistoryBtn').addEventListener('click', () => { if (confirm('Yakin hapus semua?')) { LS.deleteChatHistory(session); renderChat(); } });
-      document.getElementById('profileBtn').addEventListener('click', () => document.getElementById('profileDrawer').classList.remove('hidden'));
+      
+      // Profile events
+      document.getElementById('profileBtn').addEventListener('click', () => {
+        document.getElementById('profileDrawer').classList.remove('hidden');
+      });
       document.getElementById('closeProfileOverlay').addEventListener('click', () => document.getElementById('profileDrawer').classList.add('hidden'));
       document.getElementById('closeProfileBtn').addEventListener('click', () => document.getElementById('profileDrawer').classList.add('hidden'));
-      document.getElementById('changeUsernameBtn').addEventListener('click', () => document.getElementById('changeUsernameModal').classList.remove('hidden'));
-      document.getElementById('cancelChangeUsernameBtn').addEventListener('click', () => document.getElementById('changeUsernameModal').classList.add('hidden'));
+      
+      // Edit foto profil
+      document.getElementById('editPhotoBtn').addEventListener('click', () => {
+        document.getElementById('photoInput').click();
+      });
+      document.getElementById('photoInput').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const photoData = ev.target.result;
+          LS.setProfilePhoto(session, photoData);
+          // Update tampilan foto di profil drawer dan di header (re‑render chat)
+          renderChat();
+        };
+        reader.readAsDataURL(file);
+      });
+
+      document.getElementById('changeUsernameBtn').addEventListener('click', () => {
+        document.getElementById('changeUsernameModal').classList.remove('hidden');
+      });
+      document.getElementById('cancelChangeUsernameBtn').addEventListener('click', () => {
+        document.getElementById('changeUsernameModal').classList.add('hidden');
+      });
       document.getElementById('saveUsernameBtn').addEventListener('click', () => {
         const newName = document.getElementById('newUsername').value.trim();
         if (!newName) return alert('Username tidak boleh kosong');
@@ -431,6 +468,12 @@
         if (idx !== -1) {
           users[idx].username = newName; LS.saveUsers(users);
           const oldChats = LS.chatHistory(session); LS.deleteChatHistory(session); LS.saveChatHistory(newName, oldChats);
+          // Pindahkan foto profil ke username baru
+          const photo = LS.profilePhoto(session);
+          if (photo) {
+            LS.setProfilePhoto(newName, photo);
+            localStorage.removeItem(`genz_photo_${session}`);
+          }
           LS.setSession(newName); renderChat();
         }
       });
